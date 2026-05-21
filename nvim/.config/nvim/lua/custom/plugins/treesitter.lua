@@ -3,7 +3,7 @@ return {
     'nvim-treesitter/nvim-treesitter',
     build = ':TSUpdate', -- `run` → renamed to `build` in Lazy
     opts = {
-      ensure_installed = { 'typescript', 'tsx', 'python' },
+      ensure_installed = { 'typescript', 'tsx', 'python', 'go', 'gomod', 'gosum' },
       auto_install = true,
       sync_install = false,
       ignore_install = {},
