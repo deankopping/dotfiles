@@ -30,6 +30,15 @@ vim.keymap.set('n', '<leader>yd', function()
   end
 end, { desc = 'Copy line diagnostics to system clipboard' })
 
+vim.keymap.set('n', '<leader>yf', function()
+  local path = vim.fn.expand '%:.'
+  if path == '' then
+    print 'No file path for current buffer'
+    return
+  end
+  vim.fn.setreg('+', path)
+end, { desc = 'Copy relative file path to system clipboard' })
+
 vim.keymap.set('n', '<leader>O', ':put! _<CR>j', { desc = 'Add blank line above' })
 vim.keymap.set('n', '<leader>o', ':put _<CR>k', { desc = 'Add blank line below' })
 
