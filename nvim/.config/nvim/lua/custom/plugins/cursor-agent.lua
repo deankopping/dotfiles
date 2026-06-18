@@ -4,25 +4,50 @@ return {
   config = function()
     local agent = require 'cursor-agent'
 
-    -- Get text of the last visual selection in buffer (uses '< and '> marks).
+    local function current_file_path(bufnr)
+      local path = vim.api.nvim_buf_get_name(bufnr or 0)
+      if path == '' then
+        return nil
+      end
+      return vim.fn.fnamemodify(path, ':.')
+    end
+
+    -- Get visual selection from a buffer (uses that buffer's '< and '> marks).
     local function get_visual_selection_from_buf(bufnr)
-      local start_pos = vim.fn.getpos "'<"
-      local end_pos = vim.fn.getpos "'>"
-      if not start_pos or not end_pos or start_pos[2] == 0 or end_pos[2] == 0 then
+      local start_pos = vim.api.nvim_buf_get_mark(bufnr, '<')
+      local end_pos = vim.api.nvim_buf_get_mark(bufnr, '>')
+      if not start_pos or not end_pos then
         return ''
       end
-      local start_row, start_col = start_pos[2] - 1, start_pos[3] - 1
-      local end_row, end_col = end_pos[2] - 1, end_pos[3]
-      local ok, lines = pcall(vim.api.nvim_buf_get_text, bufnr, start_row, start_col, end_row, end_col, {})
-      if not ok or not lines then
+      local start_row, start_col = start_pos[1], start_pos[2]
+      local end_row, end_col = end_pos[1], end_pos[2]
+      local r1 = math.min(start_row, end_row)
+      local r2 = math.max(start_row, end_row)
+      local c1 = math.min(start_col, end_col)
+      local c2 = math.max(start_col, end_col)
+      if vim.opt.selection:get() == 'exclusive' and c2 > 0 then
+        c2 = c2 - 1
+      end
+      local lines = vim.api.nvim_buf_get_lines(bufnr, r1 - 1, r2, false)
+      if not lines or #lines == 0 then
         return ''
+      end
+      local c1_1, c2_1 = c1 + 1, c2 + 1
+      if r1 == r2 then
+        lines[1] = string.sub(lines[1], c1_1, c2_1)
+      else
+        lines[1] = string.sub(lines[1], c1_1)
+        lines[#lines] = string.sub(lines[#lines], 1, c2_1)
       end
       return table.concat(lines, '\n')
     end
 
-    -- Open agent with prompt (used for file ref and one-off asks). For very
-    -- long text we use a temp file to avoid ARG_MAX.
-    local MAX_PROMPT_ARG = 32000 -- safe under typical ARG_MAX
+    local function leave_visual_mode()
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'x', false)
+    end
+
+    -- Open agent with prompt. For very long text we use a temp file to avoid ARG_MAX.
+    local MAX_PROMPT_ARG = 32000
     local function open_agent_with(text)
       if not text or text == '' then
         agent.ask {}
@@ -37,99 +62,64 @@ return {
       agent.ask { file = tmp, title = 'Cursor Agent' }
     end
 
-    -- Check if the plugin's terminal job is still running (without waiting).
-    local function job_is_alive(job_id)
-      if not job_id or job_id == 0 then
-        return false
-      end
-      local ok, res = pcall(vim.fn.jobwait, { job_id }, 0)
-      if not ok or type(res) ~= 'table' then
-        return false
-      end
-      return res[1] == -1 -- -1 means still running when timeout=0
-    end
-
-    -- Send text to the persistent terminal's stdin. Only open/create (toggle) when needed;
-    -- if the session is already running and the window is open, do not toggle (would close it).
-    local function send_to_persistent_terminal(text)
-      if not text or text == '' then
+    local function ask_about_file(bufnr)
+      local file = current_file_path(bufnr)
+      if not file then
+        vim.notify('Buffer has no file path', vim.log.levels.WARN, { title = 'cursor-agent' })
         return
       end
-      local st = agent._term_state
-      local win_open = st and st.win and vim.api.nvim_win_is_valid(st.win)
-      local has_live_job = st and job_is_alive(st.job_id)
-
-      if has_live_job then
-        if not win_open then
-          agent.toggle_terminal()
-        end
-        vim.fn.chansend(st.job_id, text .. '\n')
-      else
-        agent.toggle_terminal()
-        st = agent._term_state
-        if st and st.job_id and st.job_id > 0 then
-          vim.fn.chansend(st.job_id, text .. '\n')
-        end
-      end
+      open_agent_with('@' .. file .. ' ')
     end
 
     -- toggle agent
     vim.keymap.set('n', '<leader>a', ':CursorAgent<CR>', { desc = 'Cursor Agent: Toggle' })
 
-    -- selection: send to persistent terminal (one session).
     vim.keymap.set('v', '<leader>a', function()
       local bufnr = vim.api.nvim_get_current_buf()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'x', false)
+      local sel = get_visual_selection_from_buf(bufnr)
+      leave_visual_mode()
       vim.schedule(function()
-        local sel = get_visual_selection_from_buf(bufnr)
         if sel == '' then
           vim.notify('No selection', vim.log.levels.WARN, { title = 'cursor-agent' })
           return
         end
-        send_to_persistent_terminal(sel)
+        open_agent_with(sel)
       end)
     end, { desc = 'Cursor Agent: Ask selection' })
 
-    -- same as leader a in visual, but send file path instead of selection
-    vim.keymap.set('n', '<leader>A', function()
+    vim.keymap.set({ 'n', 'v' }, '<leader>A', function()
       local bufnr = vim.api.nvim_get_current_buf()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'x', false)
+      leave_visual_mode()
       vim.schedule(function()
-        local path = vim.api.nvim_buf_get_name(bufnr)
-        if path == '' then
-          vim.notify('Buffer has no file path', vim.log.levels.WARN, { title = 'cursor-agent' })
-          return
-        end
-        local file = vim.fn.fnamemodify(path, ':.')
-        send_to_persistent_terminal('@' .. file)
+        ask_about_file(bufnr)
       end)
     end, { desc = 'Cursor Agent: Ask about file (path)' })
 
-    -- selection + what does this do (send to persistent terminal)
     vim.keymap.set('v', '<leader>e', function()
       local bufnr = vim.api.nvim_get_current_buf()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'x', false)
+      local sel = get_visual_selection_from_buf(bufnr)
+      leave_visual_mode()
       vim.schedule(function()
-        local sel = get_visual_selection_from_buf(bufnr)
         if sel == '' then
           vim.notify('No selection', vim.log.levels.WARN, { title = 'cursor-agent' })
           return
         end
-        send_to_persistent_terminal(sel .. '\n\nwhat does this do?')
+        open_agent_with(sel .. '\n\nwhat does this do?')
       end)
     end, { desc = 'Cursor Agent: What does this do?' })
 
-    -- selection + code review (send to persistent terminal)
     vim.keymap.set('v', '<leader>r', function()
       local bufnr = vim.api.nvim_get_current_buf()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'x', false)
+      local sel = get_visual_selection_from_buf(bufnr)
+      leave_visual_mode()
       vim.schedule(function()
-        local sel = get_visual_selection_from_buf(bufnr)
         if sel == '' then
           vim.notify('No selection', vim.log.levels.WARN, { title = 'cursor-agent' })
           return
         end
-        send_to_persistent_terminal(sel .. '\n\nreview this code, flag any concerns and suggest any improvements, do not make any changes')
+        open_agent_with(
+          sel .. '\n\nreview this code, flag any concerns and suggest any improvements, do not make any changes'
+        )
       end)
     end, { desc = 'Cursor Agent: review this code' })
   end,
