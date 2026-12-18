@@ -103,6 +103,7 @@ vim.o.confirm = true
 
 -- Dean Kopping Custom.Keymaps
 require 'custom.keymaps'
+require 'custom.title'
 
 -- Clear highlights on search when pressing <Esc> in normal mode
 --  See `:help hlsearch`

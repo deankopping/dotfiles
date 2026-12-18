@@ -21,6 +21,14 @@ export PATH="$HOME/.local/bin:$PATH"
 # Aliases
 alias ls="colorls"
 
+# Claude with the tab titled by the git branch; Claude is told not to retitle it
+cl() {
+  local branch
+  branch=$(git branch --show-current 2>/dev/null)
+  printf '\e]0;🟠 %s\a' "${branch:-${PWD:t}}"
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 claude "$@"
+}
+
 # Powerlevel10k config
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
