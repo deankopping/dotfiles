@@ -57,6 +57,18 @@ return {
       end
     end
 
+    -- The shell keeps the directory it started in, so drop it when Neovim's directory changes
+    -- (e.g. a worktree switch) and the next toggle starts a shell in the new one.
+    vim.api.nvim_create_autocmd('DirChanged', {
+      pattern = 'global',
+      callback = function()
+        if vim.api.nvim_buf_is_valid(state.floating.buf) then
+          vim.api.nvim_buf_delete(state.floating.buf, { force = true })
+        end
+        state.floating = { buf = -1, win = -1 }
+      end,
+    })
+
     vim.api.nvim_create_user_command('Floaterminal', toggle_terminal, {})
     vim.keymap.set({ 'n', 't' }, '<space>tt', toggle_terminal, { noremap = true, silent = true, desc = 'Toggle floating terminal' })
   end,
